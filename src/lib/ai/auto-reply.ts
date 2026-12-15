@@ -7,6 +7,8 @@ import { buildSystemPrompt } from './defaults'
 import { buildHandoffSummary } from './handoff'
 import { logAiUsage } from './usage'
 import { latestUserMessage } from './query'
+import { triggerMatches } from '@/lib/automations/engine'
+import type { Automation } from '@/types'
 import {
   engineSendText,
   loadAccountMetaCredentials,
@@ -72,14 +74,48 @@ export async function dispatchInboundToAiReply(
     // avoid double-texting the customer. (Relationship triggers like
     // `first_inbound_message` don't count — they're not per-message
     // auto-responders.)
-    const { data: autoResponders } = await db
-      .from('automations')
-      .select('id')
-      .eq('account_id', accountId)
-      .eq('is_active', true)
-      .in('trigger_type', ['new_message_received', 'keyword_match'])
-      .limit(1)
-    if (autoResponders && autoResponders.length > 0) return
+const { data: autoResponders, error: responderErr } = await db
+  .from('automations')
+  .select('*')
+  .eq('account_id', accountId)
+  .eq('is_active', true)
+  .in('trigger_type', ['new_message_received', 'keyword_match'])
+
+if (responderErr) {
+  console.error('[ai auto-reply] automation lookup failed:', responderErr)
+  return
+}
+
+if (autoResponders?.length) {
+  let inboundQuery = db
+    .from('messages')
+   .select('content_text')
+    .eq('conversation_id', conversationId)
+    .eq('sender_type', 'customer')
+
+  if (inboundMessageId) {
+    inboundQuery = inboundQuery.eq('message_id', inboundMessageId)
+  }
+
+  const { data: inbound, error: inboundErr } = await inboundQuery
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+
+  if (inboundErr || !inbound) return
+
+ const messageText = String(inbound.content_text ?? '')
+
+  const matched = (autoResponders as Automation[]).some(
+    (automation) =>
+      triggerMatches(automation, {
+        message_text: messageText,
+        conversation_id: conversationId,
+      }),
+  )
+
+  if (matched) return
+}
 
     const { data: conv, error: convErr } = await db
       .from('conversations')
