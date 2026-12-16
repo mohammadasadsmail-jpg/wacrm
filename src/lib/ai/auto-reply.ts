@@ -217,7 +217,20 @@ if (autoResponders?.length) {
           .eq('id', conversationId)
           .is('assigned_agent_id', null)
       }
-      return
+     
+      try {
+        await engineSendText({
+          accountId,
+          userId: configOwnerUserId,
+          conversationId,
+          contactId,
+          text: text?.trim() || "Thank you for contacting INTIRX. 💜 Your enquiry has been forwarded to our team. A team member will assist you as soon as possible.",
+          aiGenerated: true,
+        })
+      } catch (err) {
+        console.error('[ai auto-reply] handoff acknowledgement failed:', err)
+      }
+ return
     }
 
     if (
