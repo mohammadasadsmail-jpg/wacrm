@@ -204,10 +204,25 @@ if (autoResponders?.length) {
         messages,
         replyCount: conv.ai_reply_count ?? 0,
       })
-      await db
+     
+      const { data: handoffClaim, error: handoffError } = await db
         .from('conversations')
-        .update({ ai_autoreply_disabled: true, ai_handoff_summary: summary })
+        .update({
+          ai_autoreply_disabled: true,
+          ai_handoff_summary: summary,
+        })
         .eq('id', conversationId)
+        .eq('ai_autoreply_disabled', false)
+        .select('id')
+        .maybeSingle()
+
+      if (handoffError) {
+        console.error('[ai auto-reply] handoff failed:', handoffError)
+        return
+      }
+
+      if (!handoffClaim) return
+
       // Only set the assignee when a target is configured AND the thread
       // isn't already owned — never stomp an existing human assignment.
       if (config.handoffAgentId) {
