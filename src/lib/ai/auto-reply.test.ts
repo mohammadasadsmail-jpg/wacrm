@@ -68,15 +68,21 @@ vi.mock('./admin-client', () => ({
           h.state.updatePayload = { ...h.state.updatePayload, ...payload }
           const record = { payload, isNull: [] as string[] }
           h.state.updates.push(record)
-          const result = Promise.resolve({ error: null })
-          const filter = Object.assign(result, {
-            is: (column: string) => {
-              record.isNull.push(column)
-              return result
-            },
-          })
-          return { eq: () => filter }
-        },
+         const result = Promise.resolve({ error: null })
+const filter = Object.assign(result, {
+  eq: () => filter,
+  select: () => filter,
+  maybeSingle: () =>
+    Promise.resolve({
+      data: h.state.claim ? { id: 'conv-1' } : null,
+      error: null,
+    }),
+  is: (column: string) => {
+    record.isNull.push(column)
+    return result
+  },
+})
+return { eq: () => filter }
       }
     },
     rpc: (name: string, args: unknown) => {
@@ -313,10 +319,19 @@ describe('dispatchInboundToAiReply — typing indicator (#527)', () => {
 })
 
 describe('dispatchInboundToAiReply — handoff', () => {
-  it('disables auto-reply, writes a summary, and does not send on handoff', async () => {
+  it('disables auto-reply, writes a summary, and sends acknowledgement on handoff', async () => {
     h.generateReply.mockResolvedValue({ text: '', handoff: true })
     await dispatchInboundToAiReply(ARGS)
-    expect(h.engineSendText).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledTimes(1)
+expect(h.engineSendText).toHaveBeenCalledWith(
+  expect.objectContaining({
+    conversationId: 'conv-1',
+    text: expect.stringContaining(
+      'Your enquiry has been forwarded to our team',
+    ),
+    aiGenerated: true,
+  }),
+)
     expect(h.state.rpcCalls).toHaveLength(0)
     expect(h.state.updatePayload).toMatchObject({ ai_autoreply_disabled: true })
     expect(h.state.updatePayload?.ai_handoff_summary).toContain(
