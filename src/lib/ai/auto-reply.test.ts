@@ -12,12 +12,19 @@ const h = vi.hoisted(() => ({
   sendTypingIndicator: vi.fn(),
   state: {
     conv: null as Record<string, unknown> | null,
-    autoResponders: [] as { id: string }[],
+  autoResponders: [] as {
+  id: string
+  trigger_type?: string
+  trigger_config?: Record<string, unknown>
+}[],
     claim: true as boolean,
     updatePayload: null as Record<string, unknown> | null,
     updates: [] as { payload: Record<string, unknown>; isNull: string[] }[],
     rpcCalls: [] as { name: string; args: unknown }[],
-    latestInbound: [] as { message_id: string }[],
+   latestInbound: [] as {
+  message_id: string
+  content_text?: string
+}[],
   },
 }))
 
@@ -35,27 +42,39 @@ vi.mock('@/lib/whatsapp/meta-api', () => ({
 vi.mock('./admin-client', () => ({
   supabaseAdmin: () => ({
     from: (table: string) => {
-      if (table === 'automations') {
-        // .select().eq().eq().in().limit() → active auto-responders
-        const chain = {
-          select: () => chain,
-          eq: () => chain,
-          in: () => chain,
-          limit: () =>
-            Promise.resolve({ data: h.state.autoResponders, error: null }),
+    
+        if (table === 'automations') {
+          const chain = {
+            select: () => chain,
+            eq: () => chain,
+            in: () =>
+              Promise.resolve({
+                data: h.state.autoResponders,
+                error: null,
+              }),
+          }
+          return chain
         }
-        return chain
-      }
-      if (table === 'messages') {
-        const chain = {
-          select: () => chain,
-          eq: () => chain,
-          order: () => chain,
-          limit: () =>
-            Promise.resolve({ data: h.state.latestInbound, error: null }),
+        if (table === 'messages') {
+          const result = Promise.resolve({
+            data: h.state.latestInbound,
+            error: null,
+          })
+          const chain = {
+            select: () => chain,
+            eq: () => chain,
+            order: () => chain,
+            limit: () => result,
+          }
+          Object.assign(result, {
+            maybeSingle: () =>
+              Promise.resolve({
+                data: h.state.latestInbound[0] ?? null,
+                error: null,
+              }),
+          })
+          return chain
         }
-        return chain
-      }
       // conversations
       return {
         select: () => ({
@@ -68,18 +87,25 @@ vi.mock('./admin-client', () => ({
           h.state.updatePayload = { ...h.state.updatePayload, ...payload }
           const record = { payload, isNull: [] as string[] }
           h.state.updates.push(record)
-          const result = Promise.resolve({ error: null })
-          const filter = Object.assign(result, {
-            is: (column: string) => {
-              record.isNull.push(column)
-              return result
-            },
-          })
-          return { eq: () => filter }
-        },
-      }
+         const result = Promise.resolve({ error: null })
+const filter = Object.assign(result, {
+  eq: () => filter,
+  select: () => filter,
+  maybeSingle: () =>
+    Promise.resolve({
+      data: h.state.claim ? { id: 'conv-1' } : null,
+      error: null,
+    }),
+  is: (column: string) => {
+    record.isNull.push(column)
+    return result
+  },
+})
+return { eq: () => filter }
     },
-    rpc: (name: string, args: unknown) => {
+  }
+},
+rpc: (name: string, args: unknown) => {
       h.state.rpcCalls.push({ name, args })
       return Promise.resolve({ data: h.state.claim, error: null })
     },
@@ -158,13 +184,23 @@ describe('dispatchInboundToAiReply — eligibility gates', () => {
     expect(systemPrompt).toContain('Returns accepted within 30 days.')
   })
 
-  it('stands down when an active message-level automation exists', async () => {
-    h.state.autoResponders = [{ id: 'auto-1' }]
+ 
+  it('stands down when an active message-level automation matches', async () => {
+    h.state.autoResponders = [{
+      id: 'auto-1',
+      trigger_type: 'new_message_received',
+      trigger_config: {},
+    }]
+    h.state.latestInbound = [{
+      message_id: ARGS.inboundMessageId,
+      content_text: 'Hello',
+    }]
     await dispatchInboundToAiReply(ARGS)
     expect(h.generateReply).not.toHaveBeenCalled()
     expect(h.engineSendText).not.toHaveBeenCalled()
     expect(h.sendTypingIndicator).not.toHaveBeenCalled()
   })
+
 
   it('does not send when the atomic slot claim loses the race', async () => {
     h.state.claim = false
@@ -313,10 +349,19 @@ describe('dispatchInboundToAiReply — typing indicator (#527)', () => {
 })
 
 describe('dispatchInboundToAiReply — handoff', () => {
-  it('disables auto-reply, writes a summary, and does not send on handoff', async () => {
+  it('disables auto-reply, writes a summary, and sends acknowledgement on handoff', async () => {
     h.generateReply.mockResolvedValue({ text: '', handoff: true })
     await dispatchInboundToAiReply(ARGS)
-    expect(h.engineSendText).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledTimes(1)
+expect(h.engineSendText).toHaveBeenCalledWith(
+  expect.objectContaining({
+    conversationId: 'conv-1',
+    text: expect.stringContaining(
+      'Your enquiry has been forwarded to our team',
+    ),
+    aiGenerated: true,
+  }),
+)
     expect(h.state.rpcCalls).toHaveLength(0)
     expect(h.state.updatePayload).toMatchObject({ ai_autoreply_disabled: true })
     expect(h.state.updatePayload?.ai_handoff_summary).toContain(
