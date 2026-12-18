@@ -29,7 +29,7 @@ describe('buildHandoffSummary', () => {
       messages: [{ role: 'user', content: 'agent please' }],
       replyCount: 0,
     })
-    expect(summary).toContain('handed off without replying.')
+    expect(summary).toContain('handed off to the support team.')
     expect(summary).toContain('“agent please”')
   })
 
@@ -61,6 +61,6 @@ describe('buildHandoffSummary', () => {
       messages: [{ role: 'assistant', content: 'greeting' }],
       replyCount: 0,
     })
-    expect(summary).toBe('🤖 AI agent handed off without replying.')
+    expect(summary).toBe('🤖 AI agent handed off to the support team.')
   })
 })
