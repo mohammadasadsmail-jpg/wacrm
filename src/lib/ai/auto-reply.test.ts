@@ -12,12 +12,19 @@ const h = vi.hoisted(() => ({
   sendTypingIndicator: vi.fn(),
   state: {
     conv: null as Record<string, unknown> | null,
-    autoResponders: [] as { id: string }[],
+  autoResponders: [] as {
+  id: string
+  trigger_type?: string
+  trigger_config?: Record<string, unknown>
+}[],
     claim: true as boolean,
     updatePayload: null as Record<string, unknown> | null,
     updates: [] as { payload: Record<string, unknown>; isNull: string[] }[],
     rpcCalls: [] as { name: string; args: unknown }[],
-    latestInbound: [] as { message_id: string }[],
+   latestInbound: [] as {
+  message_id: string
+  content_text?: string
+}[],
   },
 }))
 
@@ -35,27 +42,39 @@ vi.mock('@/lib/whatsapp/meta-api', () => ({
 vi.mock('./admin-client', () => ({
   supabaseAdmin: () => ({
     from: (table: string) => {
-      if (table === 'automations') {
-        // .select().eq().eq().in().limit() → active auto-responders
-        const chain = {
-          select: () => chain,
-          eq: () => chain,
-          in: () => chain,
-          limit: () =>
-            Promise.resolve({ data: h.state.autoResponders, error: null }),
+    
+        if (table === 'automations') {
+          const chain = {
+            select: () => chain,
+            eq: () => chain,
+            in: () =>
+              Promise.resolve({
+                data: h.state.autoResponders,
+                error: null,
+              }),
+          }
+          return chain
         }
-        return chain
-      }
-      if (table === 'messages') {
-        const chain = {
-          select: () => chain,
-          eq: () => chain,
-          order: () => chain,
-          limit: () =>
-            Promise.resolve({ data: h.state.latestInbound, error: null }),
+        if (table === 'messages') {
+          const result = Promise.resolve({
+            data: h.state.latestInbound,
+            error: null,
+          })
+          const chain = {
+            select: () => chain,
+            eq: () => chain,
+            order: () => chain,
+            limit: () => result,
+          }
+          Object.assign(result, {
+            maybeSingle: () =>
+              Promise.resolve({
+                data: h.state.latestInbound[0] ?? null,
+                error: null,
+              }),
+          })
+          return chain
         }
-        return chain
-      }
       // conversations
       return {
         select: () => ({
@@ -165,13 +184,23 @@ describe('dispatchInboundToAiReply — eligibility gates', () => {
     expect(systemPrompt).toContain('Returns accepted within 30 days.')
   })
 
-  it('stands down when an active message-level automation exists', async () => {
-    h.state.autoResponders = [{ id: 'auto-1' }]
+ 
+  it('stands down when an active message-level automation matches', async () => {
+    h.state.autoResponders = [{
+      id: 'auto-1',
+      trigger_type: 'new_message_received',
+      trigger_config: {},
+    }]
+    h.state.latestInbound = [{
+      message_id: ARGS.inboundMessageId,
+      content_text: 'Hello',
+    }]
     await dispatchInboundToAiReply(ARGS)
     expect(h.generateReply).not.toHaveBeenCalled()
     expect(h.engineSendText).not.toHaveBeenCalled()
     expect(h.sendTypingIndicator).not.toHaveBeenCalled()
   })
+
 
   it('does not send when the atomic slot claim loses the race', async () => {
     h.state.claim = false
