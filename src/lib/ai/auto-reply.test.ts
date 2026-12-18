@@ -83,9 +83,10 @@ const filter = Object.assign(result, {
   },
 })
 return { eq: () => filter }
-      }
     },
-    rpc: (name: string, args: unknown) => {
+  }
+},
+rpc: (name: string, args: unknown) => {
       h.state.rpcCalls.push({ name, args })
       return Promise.resolve({ data: h.state.claim, error: null })
     },
